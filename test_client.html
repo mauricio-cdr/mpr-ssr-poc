@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>MPR Server-Side Rendering POC</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #1a1a2e; color: #eee; }
+
+        /* ── Upload Screen ── */
+        #upload-screen {
+            display: flex; flex-direction: column; align-items: center;
+            justify-content: center; min-height: 100vh; padding: 40px;
+        }
+        #upload-screen h1 { font-size: 1.6rem; color: #00d4ff; margin-bottom: 8px; }
+        #upload-screen p { color: #888; margin-bottom: 32px; font-size: 0.9rem; }
+
+        .drop-zone {
+            width: 100%; max-width: 600px; min-height: 300px;
+            border: 3px dashed #333; border-radius: 16px;
+            display: flex; flex-direction: column; align-items: center;
+            justify-content: center; gap: 16px; padding: 40px;
+            transition: all 0.2s; cursor: pointer; position: relative;
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            border-color: #00d4ff; background: rgba(0, 212, 255, 0.05);
+        }
+        .drop-zone svg { width: 64px; height: 64px; fill: #444; transition: fill 0.2s; }
+        .drop-zone:hover svg, .drop-zone.drag-over svg { fill: #00d4ff; }
+        .drop-zone .text-main { font-size: 1.1rem; color: #ccc; }
+        .drop-zone .text-sub { font-size: 0.8rem; color: #666; }
+
+        .upload-actions {
+            display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap;
+            justify-content: center;
+        }
+        .btn {
+            padding: 10px 20px; border-radius: 8px; border: 1px solid #333;
+            background: #16213e; color: #eee; font-size: 0.9rem; cursor: pointer;
+            transition: all 0.15s;
+        }
+        .btn:hover { background: #0f3460; border-color: #00d4ff; }
+        .btn-primary { background: #0f3460; border-color: #00d4ff; }
+        .btn-primary:hover { background: #00d4ff; color: #000; }
+
+        .progress-bar {
+            width: 100%; max-width: 600px; height: 6px; background: #222;
+            border-radius: 3px; margin-top: 20px; overflow: hidden; display: none;
+        }
+        .progress-bar .fill {
+            height: 100%; background: #00d4ff; border-radius: 3px;
+            transition: width 0.3s; width: 0%;
+        }
+        .upload-status {
+            margin-top: 12px; font-size: 0.85rem; color: #888; min-height: 20px;
+        }
+
+        /* loaded volumes list */
+        .loaded-volumes {
+            width: 100%; max-width: 600px; margin-top: 24px;
+        }
+        .loaded-volumes h3 {
+            font-size: 0.85rem; color: #666; margin-bottom: 8px;
+            border-bottom: 1px solid #282828; padding-bottom: 6px;
+        }
+        .vol-card {
+            display: flex; align-items: center; justify-content: space-between;
+            background: #16213e; border: 1px solid #282828; border-radius: 8px;
+            padding: 10px 16px; margin-bottom: 6px; cursor: pointer;
+            transition: all 0.15s;
+        }
+        .vol-card:hover { border-color: #00d4ff; background: #1a2744; }
+        .vol-card .vc-name { color: #eee; font-weight: 600; font-size: 0.9rem; }
+        .vol-card .vc-dims { color: #666; font-size: 0.78rem; }
+        .vol-card .vc-action { color: #00d4ff; font-size: 0.8rem; font-weight: 600; }
+
+        /* hidden file inputs */
+        .hidden-input { display: none; }
+
+        /* ── Viewer Screen ── */
+        #viewer-screen {
+            display: none; height: 100vh; overflow: hidden;
+            grid-template-columns: 260px 1fr;
+            grid-template-rows: 1fr;
+        }
+
+        /* ── Sidebar (controls) ── */
+        .sidebar {
+            background: #16213e; padding: 16px; display: flex; flex-direction: column;
+            gap: 16px; overflow-y: auto; border-right: 1px solid #282828;
+        }
+        .sidebar .vol-name { color: #00d4ff; font-weight: 600; font-size: 1rem; }
+        .sidebar .vol-dims { color: #666; font-size: 0.78rem; display: block; margin-top: 4px; }
+
+        .control-group { display: flex; flex-direction: column; gap: 6px; }
+        .control-group .group-title {
+            font-size: 0.7rem; color: #556; text-transform: uppercase;
+            letter-spacing: 0.8px; font-weight: 600;
+        }
+        .control-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        }
+        .control-row label { font-size: 0.8rem; color: #aaa; white-space: nowrap; }
+        .control-row input[type="number"] {
+            padding: 6px 8px; border-radius: 6px; border: 1px solid #333;
+            background: #0d1117; color: #eee; font-size: 0.85rem; width: 80px;
+        }
+        .control-row input[type="range"] {
+            flex: 1; accent-color: #00d4ff; min-width: 0;
+        }
+        .control-row .range-val {
+            font-size: 0.75rem; color: #666; min-width: 28px; text-align: right;
+        }
+
+        .sidebar .btn-back {
+            margin-top: auto; padding: 10px; border-radius: 8px; border: 1px solid #333;
+            background: #0d1117; color: #aaa; font-size: 0.85rem; cursor: pointer;
+            transition: all 0.15s; text-align: center;
+        }
+        .sidebar .btn-back:hover { background: #16213e; border-color: #00d4ff; color: #eee; }
+
+        /* ── Viewports ── */
+        .viewports-area {
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        .viewports {
+            flex: 1; display: grid; grid-template-columns: repeat(3, 1fr);
+            gap: 6px; padding: 6px; min-height: 0;
+        }
+        .viewport {
+            background: #000; border: 2px solid #282828; border-radius: 8px;
+            overflow: hidden; position: relative;
+            display: flex; flex-direction: column;
+        }
+        .viewport .canvas-wrapper {
+            flex: 1; position: relative; min-height: 0;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .viewport canvas {
+            max-width: 100%; max-height: 100%; object-fit: contain; display: block;
+        }
+        .viewport .label {
+            position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.75);
+            padding: 3px 10px; border-radius: 4px; font-size: 0.72rem;
+            color: #00d4ff; font-weight: 600; letter-spacing: 0.5px;
+            z-index: 1;
+        }
+        .viewport .info {
+            position: absolute; bottom: 4px; left: 8px; background: rgba(0,0,0,0.7);
+            padding: 3px 8px; border-radius: 4px; font-size: 0.68rem; color: #777;
+            z-index: 1;
+        }
+        .viewport .slider-row {
+            padding: 4px 8px 6px; background: #0a0a0a;
+        }
+        .viewport input[type="range"] {
+            width: 100%; accent-color: #00d4ff; display: block;
+        }
+
+        #log {
+            max-height: 100px; overflow-y: auto; font-family: monospace;
+            font-size: 0.7rem; color: #555; padding: 6px 10px;
+            background: #0d1117; border-top: 1px solid #1a1a2e;
+        }
+    </style>
+</head>
+<body>
+
+<!-- ════════════ Upload Screen ════════════ -->
+<div id="upload-screen">
+    <h1>MPR Server-Side Rendering</h1>
+    <p>Carga imágenes DICOM para visualizar MPR sin límite de slices</p>
+
+    <div class="drop-zone" id="dropZone">
+        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/>
+        </svg>
+        <div class="text-main">Arrastra una carpeta con DICOMs aquí</div>
+        <div class="text-sub">o usa los botones de abajo</div>
+    </div>
+
+    <div class="upload-actions">
+        <button class="btn btn-primary" id="btnSelectFolder">📁 Seleccionar Carpeta</button>
+        <button class="btn" id="btnSelectFiles">📄 Seleccionar Archivos</button>
+        <button class="btn" id="btnTestVolume">🧪 Volumen de Prueba (3000 slices)</button>
+        <button class="btn" id="btnServerPath">💻 Ruta en Servidor</button>
+    </div>
+
+    <div class="progress-bar" id="progressBar"><div class="fill" id="progressFill"></div></div>
+    <div class="upload-status" id="uploadStatus"></div>
+
+    <div class="loaded-volumes" id="loadedVolumes" style="display:none">
+        <h3>Volúmenes disponibles (click para abrir)</h3>
+        <div id="volumeList"></div>
+    </div>
+
+    <!-- Hidden file inputs -->
+    <input type="file" class="hidden-input" id="folderInput" webkitdirectory directory multiple>
+    <input type="file" class="hidden-input" id="fileInput" multiple>
+</div>
+
+<!-- ════════════ Viewer Screen ════════════ -->
+<div id="viewer-screen">
+    <div class="sidebar">
+        <div>
+            <span class="vol-name" id="volName">—</span>
+            <span class="vol-dims" id="volDims"></span>
+        </div>
+
+        <div class="control-group">
+            <div class="group-title">Window / Level</div>
+            <div class="control-row">
+                <label>Center</label>
+                <input type="number" id="wc" value="40" step="10">
+            </div>
+            <div class="control-row">
+                <label>Width</label>
+                <input type="number" id="ww" value="400" step="10">
+            </div>
+        </div>
+
+        <div class="control-group">
+            <div class="group-title">Quality</div>
+            <div class="control-row">
+                <input type="range" id="quality" min="30" max="100" value="80">
+                <span class="range-val" id="qualityVal">80</span>
+            </div>
+        </div>
+
+        <button class="btn-back" id="btnBack">← Cargar otro volumen</button>
+    </div>
+
+    <div class="viewports-area">
+        <div class="viewports">
+            <div class="viewport" id="vp-axial">
+                <div class="canvas-wrapper">
+                    <div class="label">AXIAL</div>
+                    <canvas id="canvas-axial" width="512" height="512"></canvas>
+                    <div class="info" id="info-axial">—</div>
+                </div>
+                <div class="slider-row">
+                    <input type="range" id="slider-axial" min="0" max="0" value="0">
+                </div>
+            </div>
+            <div class="viewport" id="vp-coronal">
+                <div class="canvas-wrapper">
+                    <div class="label">CORONAL</div>
+                    <canvas id="canvas-coronal" width="512" height="512"></canvas>
+                    <div class="info" id="info-coronal">—</div>
+                </div>
+                <div class="slider-row">
+                    <input type="range" id="slider-coronal" min="0" max="0" value="0">
+                </div>
+            </div>
+            <div class="viewport" id="vp-sagittal">
+                <div class="canvas-wrapper">
+                    <div class="label">SAGITTAL</div>
+                    <canvas id="canvas-sagittal" width="512" height="512"></canvas>
+                    <div class="info" id="info-sagittal">—</div>
+                </div>
+                <div class="slider-row">
+                    <input type="range" id="slider-sagittal" min="0" max="0" value="0">
+                </div>
+            </div>
+        </div>
+        <div id="log"></div>
+    </div>
+</div>
+
+<script>
+    const API = 'http://localhost:4000';
+    const WS_URL = 'ws://localhost:4000/ws/mpr-stream';
+
+    let ws = null;
+    let volumeInfo = null;
+    const orientations = ['axial', 'coronal', 'sagittal'];
+
+    // ── Logging ──
+    function log(msg) {
+        const el = document.getElementById('log');
+        if (!el) return;
+        const t = new Date().toISOString().substr(11, 12);
+        el.innerHTML = `<div>[${t}] ${msg}</div>` + el.innerHTML;
+        if (el.children.length > 80) el.lastChild.remove();
+    }
+
+    function setUploadStatus(text) {
+        document.getElementById('uploadStatus').textContent = text;
+    }
+
+    function showProgress(visible, pct = 0) {
+        const bar = document.getElementById('progressBar');
+        const fill = document.getElementById('progressFill');
+        bar.style.display = visible ? 'block' : 'none';
+        fill.style.width = pct + '%';
+    }
+
+    // ── Screen navigation ──
+    function showViewer(info) {
+        document.getElementById('upload-screen').style.display = 'none';
+        document.getElementById('viewer-screen').style.display = 'grid';
+        document.getElementById('volName').textContent = info.series_id;
+        document.getElementById('volDims').textContent =
+            `${info.dimensions[0]}×${info.dimensions[1]}×${info.dimensions[2]} — Ax:${info.total_slices.axial} Co:${info.total_slices.coronal} Sa:${info.total_slices.sagittal}`;
+        connectWebSocket(info.series_id);
+    }
+
+    function showUpload() {
+        document.getElementById('upload-screen').style.display = 'flex';
+        document.getElementById('viewer-screen').style.display = 'none';
+        if (ws) { ws.close(); ws = null; }
+        showProgress(false);
+        setUploadStatus('');
+    }
+
+    document.getElementById('btnBack').addEventListener('click', showUpload);
+
+    // ── Drag & Drop ──
+    const dropZone = document.getElementById('dropZone');
+
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('drag-over');
+    });
+    dropZone.addEventListener('dragleave', () => {
+        dropZone.classList.remove('drag-over');
+    });
+    dropZone.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('drag-over');
+
+        const items = e.dataTransfer.items;
+        if (!items || items.length === 0) return;
+
+        setUploadStatus('Leyendo archivos...');
+        showProgress(true, 5);
+
+        const files = [];
+        // Recursively read directory entries
+        const readEntries = (entry) => {
+            return new Promise((resolve) => {
+                if (entry.isFile) {
+                    entry.file((f) => {
+                        // Preserve the relative path
+                        f._relativePath = entry.fullPath;
+                        files.push(f);
+                        resolve();
+                    });
+                } else if (entry.isDirectory) {
+                    const reader = entry.createReader();
+                    const readAll = (entries = []) => {
+                        reader.readEntries(async (batch) => {
+                            if (batch.length === 0) {
+                                await Promise.all(entries.map(readEntries));
+                                resolve();
+                            } else {
+                                readAll([...entries, ...batch]);
+                            }
+                        });
+                    };
+                    readAll();
+                } else {
+                    resolve();
+                }
+            });
+        };
+
+        const entries = [];
+        for (let i = 0; i < items.length; i++) {
+            const entry = items[i].webkitGetAsEntry();
+            if (entry) entries.push(entry);
+        }
+        await Promise.all(entries.map(readEntries));
+
+        if (files.length === 0) {
+            setUploadStatus('No se encontraron archivos');
+            showProgress(false);
+            return;
+        }
+
+        // Filter: skip common non-DICOM files
+        const skip = ['.ds_store', 'thumbs.db', '.dicomdir', 'dicomdir'];
+        const dicomFiles = files.filter(f => {
+            const name = (f.name || '').toLowerCase();
+            if (skip.includes(name)) return false;
+            if (name.endsWith('.txt') || name.endsWith('.xml') || name.endsWith('.json')) return false;
+            return true;
+        });
+
+        setUploadStatus(`Encontrados ${dicomFiles.length} archivos. Subiendo...`);
+        showProgress(true, 10);
+        await uploadFiles(dicomFiles);
+    });
+
+    // Also allow clicking the drop zone
+    dropZone.addEventListener('click', () => {
+        document.getElementById('folderInput').click();
+    });
+
+    // ── Folder selector ──
+    document.getElementById('btnSelectFolder').addEventListener('click', () => {
+        document.getElementById('folderInput').click();
+    });
+
+    document.getElementById('folderInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files);
+        if (files.length === 0) return;
+        setUploadStatus(`${files.length} archivos seleccionados. Subiendo...`);
+        showProgress(true, 10);
+        await uploadFiles(files);
+        e.target.value = '';
+    });
+
+    // ── File selector ──
+    document.getElementById('btnSelectFiles').addEventListener('click', () => {
+        document.getElementById('fileInput').click();
+    });
+
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files);
+        if (files.length === 0) return;
+        setUploadStatus(`${files.length} archivos seleccionados. Subiendo...`);
+        showProgress(true, 10);
+        await uploadFiles(files);
+        e.target.value = '';
+    });
+
+    // ── Upload files to server ──
+    async function uploadFiles(files) {
+        const seriesId = 'upload_' + Date.now();
+        const formData = new FormData();
+        formData.append('series_id', seriesId);
+
+        // Upload in chunks to show progress
+        const CHUNK = 200;
+        const totalChunks = Math.ceil(files.length / CHUNK);
+
+        if (files.length <= CHUNK) {
+            // Small batch — single upload
+            files.forEach(f => formData.append('files', f, f.name));
+            showProgress(true, 30);
+            setUploadStatus(`Subiendo ${files.length} archivos...`);
+
+            try {
+                const res = await fetch(`${API}/volumes/upload`, { method: 'POST', body: formData });
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || res.statusText);
+                }
+                const info = await res.json();
+                showProgress(true, 100);
+                setUploadStatus(`Volumen cargado: ${info.dimensions.join('×')}`);
+                setTimeout(() => showViewer(info), 500);
+            } catch (e) {
+                setUploadStatus(`Error: ${e.message}`);
+                showProgress(false);
+            }
+        } else {
+            // Large batch — upload in chunks, only the last chunk triggers loading
+            // First, upload all files, then load
+            setUploadStatus(`Subiendo ${files.length} archivos en ${totalChunks} partes...`);
+
+            for (let i = 0; i < totalChunks; i++) {
+                const chunk = files.slice(i * CHUNK, (i + 1) * CHUNK);
+                const fd = new FormData();
+                fd.append('series_id', seriesId);
+                chunk.forEach(f => fd.append('files', f, f.name));
+
+                const pct = Math.round(10 + (i / totalChunks) * 70);
+                showProgress(true, pct);
+                setUploadStatus(`Subiendo parte ${i + 1}/${totalChunks} (${chunk.length} archivos)...`);
+
+                try {
+                    const res = await fetch(`${API}/volumes/upload`, { method: 'POST', body: fd });
+                    if (!res.ok) {
+                        const err = await res.json();
+                        throw new Error(err.detail || res.statusText);
+                    }
+                    // The last chunk returns the loaded volume info
+                    if (i === totalChunks - 1) {
+                        const info = await res.json();
+                        showProgress(true, 100);
+                        setUploadStatus(`Volumen cargado: ${info.dimensions.join('×')}`);
+                        setTimeout(() => showViewer(info), 500);
+                    }
+                } catch (e) {
+                    setUploadStatus(`Error en parte ${i + 1}: ${e.message}`);
+                    showProgress(false);
+                    return;
+                }
+            }
+        }
+    }
+
+    // ── Test volume ──
+    document.getElementById('btnTestVolume').addEventListener('click', async () => {
+        setUploadStatus('Generando volumen de prueba 256×256×3000...');
+        showProgress(true, 20);
+        try {
+            const res = await fetch(`${API}/volumes/load-test?series_id=test&size_x=256&size_y=256&size_z=3000`, { method: 'POST' });
+            const info = await res.json();
+            showProgress(true, 100);
+            setUploadStatus(`Volumen generado: ${info.dimensions.join('×')}`);
+            setTimeout(() => showViewer(info), 500);
+        } catch (e) {
+            setUploadStatus(`Error: ${e.message}`);
+            showProgress(false);
+        }
+    });
+
+    // ── Server path ──
+    document.getElementById('btnServerPath').addEventListener('click', async () => {
+        const dir = prompt('Ruta de la carpeta DICOM en el servidor:');
+        if (!dir) return;
+        const sid = prompt('ID para esta serie:', 'server_dicom');
+        if (!sid) return;
+
+        setUploadStatus(`Cargando desde ${dir}...`);
+        showProgress(true, 50);
+        try {
+            const res = await fetch(`${API}/volumes/load?series_id=${encodeURIComponent(sid)}&dicom_dir=${encodeURIComponent(dir)}`, { method: 'POST' });
+            if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.detail || res.statusText);
+            }
+            const info = await res.json();
+            showProgress(true, 100);
+            setUploadStatus(`Volumen cargado: ${info.dimensions.join('×')}`);
+            setTimeout(() => showViewer(info), 500);
+        } catch (e) {
+            setUploadStatus(`Error: ${e.message}`);
+            showProgress(false);
+        }
+    });
+
+    // ── WebSocket ──
+    function connectWebSocket(seriesId) {
+        if (ws) ws.close();
+        ws = new WebSocket(`${WS_URL}/${seriesId}`);
+        ws.binaryType = 'arraybuffer';
+
+        ws.onopen = () => log('WebSocket conectado');
+
+        ws.onmessage = (event) => {
+            if (typeof event.data === 'string') {
+                const msg = JSON.parse(event.data);
+                if (msg.type === 'volume_info') {
+                    volumeInfo = msg;
+                    // Apply default window from DICOM if available
+                    if (msg.default_window && msg.default_window.center != null) {
+                        document.getElementById('wc').value = msg.default_window.center;
+                        document.getElementById('ww').value = msg.default_window.width;
+                        log(`Using DICOM window: WC=${msg.default_window.center}, WW=${msg.default_window.width}`);
+                    }
+                    log(`Volume: dims=${JSON.stringify(msg.dimensions)}, slices=${JSON.stringify(msg.total_slices)}`);
+                    setupSliders(msg);
+                    orientations.forEach(o => requestSlice(o));
+                } else if (msg.type === 'error') {
+                    log(`Error: ${msg.message}`);
+                }
+            } else {
+                const view = new DataView(event.data);
+                const headerLen = view.getUint32(0);
+                const headerBytes = new Uint8Array(event.data, 4, headerLen);
+                const header = JSON.parse(new TextDecoder().decode(headerBytes));
+                const jpegData = new Uint8Array(event.data, 4 + headerLen);
+                displayFrame(header.orientation, jpegData, header);
+            }
+        };
+
+        ws.onclose = () => log('WebSocket cerrado');
+        ws.onerror = () => log('WebSocket error');
+    }
+
+    function setupSliders(info) {
+        orientations.forEach(o => {
+            const slider = document.getElementById(`slider-${o}`);
+            const max = info.total_slices[o] - 1;
+            slider.max = max;
+            slider.value = Math.floor(max / 2);
+            slider.oninput = () => requestSlice(o);
+
+            document.getElementById(`vp-${o}`).addEventListener('wheel', (e) => {
+                e.preventDefault();
+                const delta = e.deltaY > 0 ? 1 : -1;
+                slider.value = Math.max(0, Math.min(max, parseInt(slider.value) + delta));
+                requestSlice(o);
+            });
+        });
+    }
+
+    function requestSlice(orientation) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        ws.send(JSON.stringify({
+            orientation,
+            index: parseInt(document.getElementById(`slider-${orientation}`).value),
+            window_center: parseFloat(document.getElementById('wc').value),
+            window_width: parseFloat(document.getElementById('ww').value),
+            quality: parseInt(document.getElementById('quality').value),
+        }));
+    }
+
+    function displayFrame(orientation, jpegData, header) {
+        const canvas = document.getElementById(`canvas-${orientation}`);
+        const ctx = canvas.getContext('2d');
+        const wrapper = canvas.parentElement;
+        const blob = new Blob([jpegData], { type: 'image/jpeg' });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+            // Fit canvas to wrapper while maintaining aspect ratio
+            const wW = wrapper.clientWidth;
+            const wH = wrapper.clientHeight;
+            const scale = Math.min(wW / img.width, wH / img.height);
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+        };
+        img.src = url;
+
+        const maxSlice = volumeInfo ? volumeInfo.total_slices[orientation] : '?';
+        document.getElementById(`info-${orientation}`).textContent =
+            `Slice ${header.index}/${maxSlice} | ${header.render_time_ms}ms | ${(header.size_bytes / 1024).toFixed(1)}KB`;
+    }
+
+    // Window/Level & quality
+    document.getElementById('quality').addEventListener('input', (e) => {
+        document.getElementById('qualityVal').textContent = e.target.value;
+    });
+    ['wc', 'ww'].forEach(id => {
+        document.getElementById(id).addEventListener('change', () => {
+            orientations.forEach(o => requestSlice(o));
+        });
+    });
+
+    // ── Load existing volumes on page load ──
+    async function loadVolumeList() {
+        try {
+            const res = await fetch(`${API}/volumes`);
+            const data = await res.json();
+            const container = document.getElementById('loadedVolumes');
+            const list = document.getElementById('volumeList');
+            list.innerHTML = '';
+
+            if (data.volumes && data.volumes.length > 0) {
+                container.style.display = 'block';
+                data.volumes.forEach(v => {
+                    const card = document.createElement('div');
+                    card.className = 'vol-card';
+                    card.innerHTML = `
+                        <div>
+                            <div class="vc-name">${v.series_id}</div>
+                            <div class="vc-dims">${v.dimensions[0]}×${v.dimensions[1]}×${v.dimensions[2]} — Ax:${v.total_slices.axial} Co:${v.total_slices.coronal} Sa:${v.total_slices.sagittal}</div>
+                        </div>
+                        <div class="vc-action">Abrir →</div>
+                    `;
+                    card.addEventListener('click', () => showViewer(v));
+                    list.appendChild(card);
+                });
+            } else {
+                container.style.display = 'none';
+            }
+        } catch (e) {
+            // Server not running, ignore
+        }
+    }
+
+    // Refresh list when returning to upload screen
+    const origShowUpload = showUpload;
+    showUpload = function() {
+        origShowUpload();
+        loadVolumeList();
+    };
+
+    // Initial load
+    loadVolumeList();
+</script>
+</body>
+</html>
